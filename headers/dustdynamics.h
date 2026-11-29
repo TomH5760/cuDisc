@@ -51,7 +51,10 @@ inline __host__ __device__ double get_rho(const Quants& q) { return q.rho ; }
 inline __host__ __device__ double& get_rho(Quants& q) { return q.rho ; }
 
 __global__
-void _set_boundaries(GridRef g, Field3DRef<Prims> w, int bound) ;
+void _set_boundaries(GridRef g, Field3DRef<Prims> w, int bound, bool radial) ;
+
+// Fill the dust ghost cells: the vertical boundaries, then the radial ones
+void set_dust_boundaries(GridRef g, Field3DRef<Prims> w, int bound, dim3 blocks, dim3 threads) ;
 
 class DustDynamics {
 
@@ -104,13 +107,21 @@ class DustDynamics {
 
         void write_active(const Grid& g, std::filesystem::path dir) {
             std::ofstream f(dir / ("active_restart.dat"), std::ios::binary);
-            for (int i=0; i<g.NR; i++) {
-                for (int j=0; j<g.Nphi; j++) {
+
+            bool has_vap = (bool) _active_vap;
+            f.write((char*) &has_vap, sizeof(bool));
+
+            for (int i=0; i<g.NR+2*g.Nghost; i++) {
+                for (int j=0; j<g.Nphi+2*g.Nghost; j++) {
+                    if (has_vap) {
+                        f.write((char*) &(*_active_vap)(i,j,0), sizeof(int));
+                    }
                     for (int k=0; k<(*_active).Nd; k++) {
                         f.write((char*) &(*_active)(i,j,k), sizeof(int));
                     }
                 }
             }
+
             f.close();
         }
 
@@ -123,8 +134,21 @@ class DustDynamics {
             }
 
             std::ifstream f(dir / ("active_restart.dat"), std::ios::binary);
-            for (int i=0; i<g.NR; i++) {
-                for (int j=0; j<g.Nphi; j++) {
+
+            bool has_vap = false;
+            f.read((char*) &has_vap, sizeof(bool));
+
+            if (has_vap && !_active_vap) {
+                _active_vap = std::make_unique<Field3D<int>>(g.NR+2*g.Nghost,
+                                                             g.Nphi+2*g.Nghost,
+                                                             1);
+            }
+
+            for (int i=0; i<g.NR+2*g.Nghost; i++) {
+                for (int j=0; j<g.Nphi+2*g.Nghost; j++) {
+                    if (has_vap) {
+                        f.read((char*) &(*_active_vap)(i,j,0), sizeof(int));
+                    }
                     for (int k=0; k<(*_active).Nd; k++) {
                         f.read((char*) &(*_active)(i,j,k), sizeof(int));
                     }
